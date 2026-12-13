@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pelota de vidrio cayendo</title>
+  <title>Pelota de vidrio realista</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -11,38 +11,85 @@
       height: 100%;
       background: #ffffff;
       overflow: hidden;
-      font-family: system-ui, -apple-system, sans-serif;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       user-select: none;
     }
     canvas {
       display: block;
       width: 100%;
       height: 100%;
-      cursor: pointer;
+      cursor: crosshair;
     }
-    .hint {
+
+    .top-bar {
       position: fixed;
       top: 16px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: rgba(255, 255, 255, 0.85);
-      border: 1px solid rgba(0, 0, 0, 0.12);
-      color: #333;
-      padding: 8px 14px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .pill {
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(20, 50, 80, 0.14);
+      color: #1c354d;
+      padding: 8px 15px;
       border-radius: 999px;
       font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      box-shadow: 0 4px 16px rgba(15, 45, 75, 0.08);
+      transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .hint {
       pointer-events: none;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+      color: #46627a;
+      font-weight: 400;
+    }
+
+    .btn-clean {
+      cursor: pointer;
+      font-weight: 600;
+      color: #0f4c81;
+      border-color: rgba(25, 118, 178, 0.28);
+      background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(232,246,255,0.9));
+    }
+
+    .btn-clean:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(25, 118, 178, 0.16);
+    }
+
+    .btn-clean:active {
+      transform: scale(0.96);
+    }
+
+    @media (max-width: 600px) {
+      .hint { display: none; }
     }
   </style>
 </head>
 <body>
-  <div class="hint">Toca o haz clic para lanzar otra pelota de vidrio</div>
+  <div class="top-bar">
+    <a class="pill" href="index.html">← Galería</a>
+    <div class="pill hint">Haz clic o toca para lanzar pelotas de vidrio</div>
+    <button class="pill btn-clean" id="cleanBtn" type="button">Clean</button>
+  </div>
+
   <canvas id="scene"></canvas>
 
   <script>
     const canvas = document.getElementById("scene");
     const ctx = canvas.getContext("2d");
+    const cleanBtn = document.getElementById("cleanBtn");
 
     let width = 0;
     let height = 0;
@@ -55,167 +102,310 @@
       canvas.width = width * dpr;
       canvas.height = height * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      floorY = height - 64;
+      floorY = height - 54;
     }
     window.addEventListener("resize", resize);
     resize();
 
-    // Sonido sintético de cristal al romperse (sin archivos externos)
+    // --- MOTOR DE AUDIO REALISTA DE VIDRIO (Web Audio API) ---
     let audioCtx = null;
-    function playGlassBreak() {
+    function getAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playGlassShatterSound(intensity = 1) {
       try {
-        if (!audioCtx) {
-          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const ac = getAudioContext();
+        const now = ac.currentTime;
+
+        // 1. Estallido inicial de impacto (ruido blanco filtrado en altas frecuencias)
+        const bufferSize = Math.floor(ac.sampleRate * 0.18);
+        const noiseBuffer = ac.createBuffer(1, bufferSize, ac.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ac.sampleRate * 0.032));
         }
-        if (audioCtx.state === "suspended") audioCtx.resume();
 
-        const now = audioCtx.currentTime;
-        const freqs = [2400, 3150, 3900, 4850, 5600];
-        freqs.forEach((f, idx) => {
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = idx % 2 === 0 ? "triangle" : "sine";
-          const start = now + idx * 0.015;
-          const jitter = f * (0.9 + Math.random() * 0.25);
-          osc.frequency.setValueAtTime(jitter, start);
-          osc.frequency.exponentialRampToValueAtTime(jitter * 0.65, start + 0.14);
+        const noise = ac.createBufferSource();
+        noise.buffer = noiseBuffer;
 
-          gain.gain.setValueAtTime(0.001, start);
-          gain.gain.linearRampToValueAtTime(0.04, start + 0.005);
-          gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.15);
+        const highpass = ac.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.setValueAtTime(2200, now);
+
+        const bandpass = ac.createBiquadFilter();
+        bandpass.type = "bandpass";
+        bandpass.frequency.setValueAtTime(5200, now);
+        bandpass.Q.setValueAtTime(1.4, now);
+
+        const noiseGain = ac.createGain();
+        noiseGain.gain.setValueAtTime(0.32 * intensity, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+
+        noise.connect(highpass);
+        highpass.connect(bandpass);
+        bandpass.connect(noiseGain);
+        noiseGain.connect(ac.destination);
+        noise.start(now);
+
+        // 2. Cascada de micro-tintineos de fragmentos de cristal (28 resonancias escalonadas)
+        const shardTones = 28;
+        for (let i = 0; i < shardTones; i++) {
+          const delay = Math.pow(Math.random(), 1.6) * 0.34;
+          const t0 = now + delay;
+          const duration = 0.06 + Math.random() * 0.16;
+
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+
+          // Frecuencias agudas inarmónicas típicas del vidrio templado/cristal
+          const baseFreq = 2600 + Math.random() * 6800;
+          osc.type = Math.random() > 0.35 ? "sine" : "triangle";
+          osc.frequency.setValueAtTime(baseFreq, t0);
+          osc.frequency.exponentialRampToValueAtTime(baseFreq * (0.88 + Math.random() * 0.1), t0 + duration);
+
+          const peak = (0.012 + Math.random() * 0.025) * intensity * (1 - delay * 1.5);
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.linearRampToValueAtTime(Math.max(0.002, peak), t0 + 0.003);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
 
           osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start(start);
-          osc.stop(start + 0.16);
-        });
+          gain.connect(ac.destination);
+          osc.start(t0);
+          osc.stop(t0 + duration + 0.01);
+        }
       } catch (_) {}
     }
 
-    const gravity = 1650; // px/s^2
-    let ball = null;
+    function playSmallClink(vel) {
+      try {
+        if (!audioCtx || audioCtx.state !== "running") return;
+        const ac = audioCtx;
+        const now = ac.currentTime;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        const freq = 3800 + Math.random() * 4200;
+        const vol = Math.min(0.022, (vel / 600) * 0.022);
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(vol, now + 0.002);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.06);
+      } catch (_) {}
+    }
+
+    // --- FÍSICA Y PARTÍCULAS ---
+    const gravity = 1750;
+    const MAX_SHARDS = 650; // Límite de seguridad para mantener fluidez incluso tras muchas pelotas
+    let balls = [];
     let shards = [];
     let flashAlpha = 0;
 
-    function spawnBall(x = width * 0.5, y = 90) {
-      ball = {
+    function spawnBall(x = width * 0.5, y = 85) {
+      balls.push({
         x: Math.max(70, Math.min(width - 70, x)),
         y: Math.min(y, floorY - 120),
-        vx: (Math.random() - 0.5) * 140,
-        vy: 0,
-        r: 42,
-        rot: 0,
-        vRot: (Math.random() - 0.5) * 3
-      };
+        vx: (Math.random() - 0.5) * 110,
+        vy: 30,
+        r: 44,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 2.5
+      });
     }
 
-    // Genera triángulos/polígonos irregulares que simulan vidrio
-    function createGlassShard(cx, cy, radius) {
+    function createShard(cx, cy, radius, tier) {
+      // tier: 0 = grande, 1 = mediano, 2 = astilla fina
       const angle = Math.random() * Math.PI * 2;
-      const dist = Math.random() * radius * 0.75;
+      const dist = Math.pow(Math.random(), 0.7) * radius * 0.85;
       const sx = cx + Math.cos(angle) * dist;
       const sy = cy + Math.sin(angle) * dist;
 
+      let size, sides;
+      if (tier === 0) {
+        size = 11 + Math.random() * 9;
+        sides = 4;
+      } else if (tier === 1) {
+        size = 6 + Math.random() * 6;
+        sides = 3 + Math.floor(Math.random() * 2);
+      } else {
+        size = 2.6 + Math.random() * 3.4;
+        sides = 3;
+      }
+
       const vertices = [];
-      const sides = 3 + Math.floor(Math.random() * 2); // 3 o 4 lados
-      const size = 9 + Math.random() * 18;
       for (let i = 0; i < sides; i++) {
-        const a = (i / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
-        const rad = size * (0.55 + Math.random() * 0.6);
+        const a = (i / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.75;
+        // Hacer algunas piezas más alargadas y filosas como vidrio real
+        const stretch = i % 2 === 0 ? 1.25 : 0.72;
+        const rad = size * stretch * (0.65 + Math.random() * 0.55);
         vertices.push({
           x: Math.cos(a) * rad,
           y: Math.sin(a) * rad
         });
       }
 
-      const speed = 180 + Math.random() * 460;
-      const burstAngle = -Math.PI * (0.1 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.6;
+      const radialDirX = (sx - cx) / Math.max(1, radius);
+      const spreadSpeed = 120 + Math.random() * 430;
+      const upBurst = -(90 + Math.random() * 340);
+
+      const palettes = [
+        { fill: "rgba(210, 240, 255, 0.52)", stroke: "rgba(85, 145, 185, 0.78)", spec: "rgba(255,255,255,0.95)" },
+        { fill: "rgba(232, 248, 255, 0.62)", stroke: "rgba(110, 165, 200, 0.72)", spec: "rgba(255,255,255,1)" },
+        { fill: "rgba(185, 226, 248, 0.46)", stroke: "rgba(65, 125, 165, 0.82)", spec: "rgba(240,252,255,0.9)" }
+      ];
 
       return {
         x: sx,
         y: sy,
-        vx: Math.cos(burstAngle) * speed + (sx - cx) * 4.5,
-        vy: Math.sin(burstAngle) * speed - 120,
+        vx: radialDirX * spreadSpeed + (Math.random() - 0.5) * 260,
+        vy: upBurst,
+        r: size * 0.68, // Radio de colisión física para que ocupen espacio
         rot: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 18,
+        vRot: (Math.random() - 0.5) * 22,
         vertices,
-        alpha: 1,
-        life: 0,
-        maxLife: 1.2 + Math.random() * 0.6,
-        tint: Math.random() > 0.5 ? "185, 232, 255" : "220, 245, 255",
-        settled: false
+        style: palettes[Math.floor(Math.random() * palettes.length)],
+        clinked: false,
+        sleepTimer: 0
       };
     }
 
     function shatterBall(b) {
-      playGlassBreak();
-      flashAlpha = 0.35;
-      const count = 34;
-      for (let i = 0; i < count; i++) {
-        shards.push(createGlassShard(b.x, b.y, b.r));
+      playGlassShatterSound(1);
+      flashAlpha = 0.24;
+
+      // 100 fragmentos en 3 tamaños distintos
+      for (let i = 0; i < 18; i++) shards.push(createShard(b.x, b.y, b.r, 0)); // Grandes
+      for (let i = 0; i < 38; i++) shards.push(createShard(b.x, b.y, b.r, 1)); // Medianos
+      for (let i = 0; i < 44; i++) shards.push(createShard(b.x, b.y, b.r, 2)); // Astillas finas
+
+      if (shards.length > MAX_SHARDS) {
+        shards.splice(0, shards.length - MAX_SHARDS);
       }
-      ball = null;
     }
 
+    // --- DIBUJO REALISTA ---
     function drawFloor() {
-      // Sombra suave y línea sutil sobre fondo blanco
+      // Superficie sutil de mesa/suelo reflectante sobre fondo blanco
       const grad = ctx.createLinearGradient(0, floorY, 0, height);
-      grad.addColorStop(0, "rgba(140, 185, 215, 0.14)");
+      grad.addColorStop(0, "rgba(220, 236, 248, 0.35)");
+      grad.addColorStop(0.25, "rgba(242, 249, 255, 0.2)");
       grad.addColorStop(1, "rgba(255, 255, 255, 0)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, floorY, width, height - floorY);
 
-      ctx.strokeStyle = "rgba(30, 50, 70, 0.16)";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(35, 65, 95, 0.16)";
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(0, floorY);
       ctx.lineTo(width, floorY);
       ctx.stroke();
     }
 
-    function drawGlassBall(b) {
-      // Sombra proyectada en el piso según altura
+    function drawRealisticGlassBall(b) {
       const distToFloor = Math.max(0, floorY - (b.y + b.r));
-      const shadowScale = Math.max(0.2, 1 - distToFloor / 600);
+      const proximity = Math.max(0.15, 1 - distToFloor / 550);
+
+      // 1. Sombra exterior + cáustica luminosa en el centro (efecto lente de cristal)
       ctx.save();
-      ctx.fillStyle = `rgba(20, 40, 60, ${0.14 * shadowScale})`;
+      const shadowW = b.r * (0.95 + (1 - proximity) * 0.35);
+      const shadowH = 7.5 * proximity;
+      const shadowGrad = ctx.createRadialGradient(b.x, floorY + 2, 1, b.x, floorY + 2, shadowW);
+      shadowGrad.addColorStop(0, `rgba(255, 255, 255, ${0.95 * proximity})`);
+      shadowGrad.addColorStop(0.32, `rgba(175, 230, 255, ${0.45 * proximity})`);
+      shadowGrad.addColorStop(0.7, `rgba(25, 55, 85, ${0.18 * proximity})`);
+      shadowGrad.addColorStop(1, "rgba(25, 55, 85, 0)");
+      ctx.fillStyle = shadowGrad;
       ctx.beginPath();
-      ctx.ellipse(b.x, floorY + 2, b.r * 0.85 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.ellipse(b.x, floorY + 2, shadowW, shadowH, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
+      // 2. Esfera de cristal con refracción y espesor
       ctx.save();
       ctx.translate(b.x, b.y);
-      ctx.rotate(b.rot);
 
-      // Cuerpo translúcido de cristal
-      const bodyGrad = ctx.createRadialGradient(-b.r * 0.3, -b.r * 0.35, b.r * 0.1, 0, 0, b.r);
-      bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
-      bodyGrad.addColorStop(0.45, "rgba(185, 232, 255, 0.35)");
-      bodyGrad.addColorStop(0.85, "rgba(110, 185, 225, 0.45)");
-      bodyGrad.addColorStop(1, "rgba(70, 130, 175, 0.65)");
+      // Base translúcida con profundidad óptica
+      const bodyGrad = ctx.createRadialGradient(-b.r * 0.28, -b.r * 0.32, b.r * 0.08, 0, 0, b.r);
+      bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.65)");
+      bodyGrad.addColorStop(0.35, "rgba(225, 245, 255, 0.22)");
+      bodyGrad.addColorStop(0.72, "rgba(145, 205, 238, 0.30)");
+      bodyGrad.addColorStop(0.91, "rgba(65, 125, 168, 0.52)");
+      bodyGrad.addColorStop(1, "rgba(35, 85, 125, 0.72)");
 
       ctx.beginPath();
       ctx.arc(0, 0, b.r, 0, Math.PI * 2);
       ctx.fillStyle = bodyGrad;
       ctx.fill();
 
-      // Borde brillante de vidrio
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+      // Anillo interno de refracción (simula el grosor del vidrio curvo)
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, b.r * 0.94, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Luz cáustica interna inferior derecha (luz que atraviesa la esfera)
+      const internalCaustic = ctx.createRadialGradient(
+        b.r * 0.34, b.r * 0.38, 1,
+        b.r * 0.3, b.r * 0.34, b.r * 0.62
+      );
+      internalCaustic.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+      internalCaustic.addColorStop(0.45, "rgba(195, 238, 255, 0.45)");
+      internalCaustic.addColorStop(1, "rgba(195, 238, 255, 0)");
+      ctx.fillStyle = internalCaustic;
+      ctx.beginPath();
+      ctx.arc(b.r * 0.3, b.r * 0.34, b.r * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Arco de sombra refringente en el borde inferior
+      ctx.strokeStyle = "rgba(40, 95, 138, 0.32)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, b.r * 0.88, 0.25, Math.PI - 0.25);
       ctx.stroke();
 
-      // Reflejo superior izquierdo
+      // Reflejo de ventana suave superior izquierdo
+      ctx.save();
+      ctx.rotate(-0.62);
+      const specGrad = ctx.createLinearGradient(0, -b.r * 0.75, 0, -b.r * 0.22);
+      specGrad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
+      specGrad.addColorStop(1, "rgba(255, 255, 255, 0.12)");
+      ctx.fillStyle = specGrad;
       ctx.beginPath();
-      ctx.ellipse(-b.r * 0.32, -b.r * 0.34, b.r * 0.34, b.r * 0.18, -0.65, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.ellipse(0, -b.r * 0.48, b.r * 0.44, b.r * 0.21, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Punto especular nítido (brillo puntual)
+      ctx.fillStyle = "rgba(255, 255, 255, 0.98)";
+      ctx.beginPath();
+      ctx.ellipse(-b.r * 0.42, -b.r * 0.42, b.r * 0.12, b.r * 0.07, -0.7, 0, Math.PI * 2);
       ctx.fill();
 
-      // Destello secundario inferior derecho
+      // Contraluz sutil del suelo reflejado abajo
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(b.r * 0.35, b.r * 0.35, b.r * 0.12, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
-      ctx.fill();
+      ctx.arc(0, 0, b.r * 0.91, 0.45, Math.PI - 0.45);
+      ctx.stroke();
+
+      ctx.restore();
+
+      // Borde exterior cristalino definido
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(95, 155, 195, 0.65)";
+      ctx.beginPath();
+      ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+      ctx.stroke();
 
       ctx.restore();
     }
@@ -224,7 +414,14 @@
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.rot);
-      ctx.globalAlpha = Math.max(0, s.alpha);
+
+      // Sombra mínima debajo del fragmento para que se sienta apoyado en el suelo
+      if (s.y > floorY - 22) {
+        ctx.fillStyle = "rgba(25, 55, 85, 0.08)";
+        ctx.beginPath();
+        ctx.ellipse(1, 2, s.r * 0.9, s.r * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       ctx.beginPath();
       s.vertices.forEach((v, i) => {
@@ -233,110 +430,195 @@
       });
       ctx.closePath();
 
-      // Relleno cristalino con borde definido para verse bien sobre blanco
-      ctx.fillStyle = `rgba(${s.tint}, 0.55)`;
+      ctx.fillStyle = s.style.fill;
       ctx.fill();
 
-      ctx.lineWidth = 1.3;
-      ctx.strokeStyle = "rgba(70, 145, 195, 0.85)";
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = s.style.stroke;
       ctx.stroke();
 
-      // Línea de brillo interno
-      ctx.beginPath();
-      ctx.moveTo(s.vertices[0].x * 0.6, s.vertices[0].y * 0.6);
-      ctx.lineTo(s.vertices[1].x * 0.6, s.vertices[1].y * 0.6);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      // Bisel brillante en una arista del vidrio
+      if (s.vertices.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(s.vertices[0].x * 0.72, s.vertices[0].y * 0.72);
+        ctx.lineTo(s.vertices[1].x * 0.72, s.vertices[1].y * 0.72);
+        ctx.strokeStyle = s.style.spec;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
 
       ctx.restore();
     }
 
+    // --- RESOLUCIÓN DE COLISIONES ENTRE PEDAZOS (APILAMIENTO FÍSICO) ---
+    function resolveShardCollisions() {
+      const len = shards.length;
+      // Dos pasadas ligeras para que los pedazos se empujen y apilen sin atravesarse
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < len; i++) {
+          const a = shards[i];
+          for (let j = i + 1; j < len; j++) {
+            const b = shards[j];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const minDist = (a.r + b.r) * 0.85;
+            const distSq = dx * dx + dy * dy;
+
+            if (distSq > 0.0001 && distSq < minDist * minDist) {
+              const dist = Math.sqrt(distSq);
+              const overlap = (minDist - dist) * 0.5;
+              const nx = dx / dist;
+              const ny = dy / dist;
+
+              // Separación posicional (ocupan espacio real)
+              a.x -= nx * overlap;
+              a.y -= ny * overlap;
+              b.x += nx * overlap;
+              b.y += ny * overlap;
+
+              // Transferencia de impulso y fricción entre cristales
+              const rvx = b.vx - a.vx;
+              const rvy = b.vy - a.vy;
+              const velAlongNormal = rvx * nx + rvy * ny;
+
+              if (velAlongNormal < 0) {
+                const restitution = 0.25;
+                const impulse = -(1 + restitution) * velAlongNormal * 0.5;
+                a.vx -= impulse * nx;
+                a.vy -= impulse * ny;
+                b.vx += impulse * nx;
+                b.vy += impulse * ny;
+
+                // Fricción tangencial para que formen montoncitos estables
+                a.vx *= 0.94;
+                b.vx *= 0.94;
+                a.vRot *= 0.85;
+                b.vRot *= 0.85;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // --- BUCLE PRINCIPAL ---
     let lastTime = performance.now();
     function loop(now) {
-      const dt = Math.min(0.033, (now - lastTime) / 1000);
+      const dt = Math.min(0.032, (now - lastTime) / 1000);
       lastTime = now;
 
-      ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, width, height);
 
       drawFloor();
 
-      if (ball) {
-        ball.vy += gravity * dt;
-        ball.x += ball.vx * dt;
-        ball.y += ball.vy * dt;
-        ball.rot += ball.vRot * dt;
+      // Actualizar y dibujar pelotas
+      for (let i = balls.length - 1; i >= 0; i--) {
+        const b = balls[i];
+        b.vy += gravity * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.rot += b.vRot * dt;
 
-        if (ball.x - ball.r < 0) {
-          ball.x = ball.r;
-          ball.vx *= -0.7;
-        } else if (ball.x + ball.r > width) {
-          ball.x = width - ball.r;
-          ball.vx *= -0.7;
+        if (b.x - b.r < 0) {
+          b.x = b.r;
+          b.vx *= -0.75;
+        } else if (b.x + b.r > width) {
+          b.x = width - b.r;
+          b.vx *= -0.75;
         }
 
-        if (ball.y + ball.r >= floorY) {
-          ball.y = floorY - ball.r;
-          shatterBall(ball);
+        if (b.y + b.r >= floorY) {
+          b.y = floorY - b.r;
+          shatterBall(b);
+          balls.splice(i, 1);
         } else {
-          drawGlassBall(ball);
+          drawRealisticGlassBall(b);
         }
       }
 
-      for (let i = shards.length - 1; i >= 0; i--) {
+      // Actualizar física de pedazos (permanentes hasta pulsar Clean)
+      for (let i = 0; i < shards.length; i++) {
         const s = shards[i];
-        s.life += dt;
+        s.vy += gravity * 0.92 * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.rot += s.vRot * dt;
 
-        if (!s.settled) {
-          s.vy += gravity * 0.85 * dt;
-          s.x += s.vx * dt;
-          s.y += s.vy * dt;
-          s.rot += s.vRot * dt;
+        // Paredes laterales
+        if (s.x - s.r < 0) {
+          s.x = s.r;
+          s.vx *= -0.45;
+        } else if (s.x + s.r > width) {
+          s.x = width - s.r;
+          s.vx *= -0.45;
+        }
 
-          if (s.y >= floorY - 3) {
-            s.y = floorY - 3;
-            if (Math.abs(s.vy) > 90) {
-              s.vy *= -0.35;
-              s.vx *= 0.65;
-              s.vRot *= 0.5;
-            } else {
-              s.vy = 0;
-              s.vx *= 0.82;
-              s.vRot = 0;
-              if (Math.abs(s.vx) < 4) s.settled = true;
+        // Suelo con rebote corto y fricción
+        const floorLimit = floorY - s.r * 0.55;
+        if (s.y >= floorLimit) {
+          const impactSpeed = Math.abs(s.vy);
+          s.y = floorLimit;
+
+          if (impactSpeed > 130) {
+            if (!s.clinked && impactSpeed > 190) {
+              playSmallClink(impactSpeed);
+              s.clinked = true;
             }
+            s.vy *= -0.28;
+            s.vx *= 0.72;
+            s.vRot *= 0.55;
+          } else {
+            s.vy = 0;
+            s.vx *= 0.84;
+            s.vRot *= 0.75;
+            if (Math.abs(s.vx) < 3) s.vx = 0;
+            if (Math.abs(s.vRot) < 0.08) s.vRot = 0;
           }
         }
+      }
 
-        if (s.life > s.maxLife * 0.65) {
-          const fadeProgress = (s.life - s.maxLife * 0.65) / (s.maxLife * 0.35);
-          s.alpha = 1 - fadeProgress;
-        }
-
-        drawShard(s);
-
-        if (s.life >= s.maxLife) {
-          shards.splice(i, 1);
+      // Colisiones entre piezas para que ocupen espacio y se apilen
+      if (shards.length > 1) {
+        resolveShardCollisions();
+        // Re-asegurar que ningún pedazo quede hundido bajo el suelo tras empujarse
+        for (let i = 0; i < shards.length; i++) {
+          const s = shards[i];
+          const floorLimit = floorY - s.r * 0.55;
+          if (s.y > floorLimit) s.y = floorLimit;
         }
       }
 
-      // Ligero destello en el impacto
+      // Dibujar todos los fragmentos acumulados
+      for (let i = 0; i < shards.length; i++) {
+        drawShard(shards[i]);
+      }
+
+      // Destello sutil al romper
       if (flashAlpha > 0) {
-        ctx.fillStyle = `rgba(210, 240, 255, ${flashAlpha})`;
+        ctx.fillStyle = `rgba(215, 242, 255, ${flashAlpha})`;
         ctx.fillRect(0, 0, width, height);
-        flashAlpha = Math.max(0, flashAlpha - dt * 2.2);
+        flashAlpha = Math.max(0, flashAlpha - dt * 2.4);
       }
 
       requestAnimationFrame(loop);
     }
 
+    // Lanzar pelota al hacer clic o tocar el lienzo
     canvas.addEventListener("pointerdown", (e) => {
-      spawnBall(e.clientX, Math.min(e.clientY, floorY - 140));
+      getAudioContext();
+      spawnBall(e.clientX, Math.min(e.clientY, floorY - 130));
     });
 
-    spawnBall(width * 0.5, 90);
+    // Botón Clean: limpia todos los pedazos y reinicia limpio
+    cleanBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      shards = [];
+      balls = [];
+      flashAlpha = 0;
+    });
+
+    spawnBall(width * 0.5, 85);
     requestAnimationFrame(loop);
   </script>
 </body>
